@@ -1,6 +1,6 @@
 import { EQUIPMENT, PAIN_ZONES, ROTATION, DAY_TYPES, LIFT_NAMES, DEFAULT_RATIOS, WAVES } from './data.js';
 import { FORM_QUESTIONS, readiness } from './forme.js';
-import { generateMuscu, swapChoices, swapTo, findExercise, applyMuscuProgress, roundLoad, unitOf, isLoaded, epley } from './muscu.js';
+import { generateMuscu, swapChoices, swapTo, findExercise, slotKey, customBlock, applyMuscuProgress, roundLoad, unitOf, isLoaded, epley } from './muscu.js';
 import { generateRun, applyRunProgress, paces, vdotFrom, fmtPace, fmtDur, kmh, predictTime, QUALITY, QUALITY_ORDER, START_LEVEL, LONG_START } from './run.js';
 import * as Timer from './timer.js';
 import * as Game from './game.js';
@@ -438,30 +438,87 @@ $('#app').addEventListener('click', e => {
 const EQ_LABEL = Object.fromEntries(EQUIPMENT.map(e => [e.id, e.label]));
 const videoUrl = name => `https://www.youtube.com/results?search_query=${encodeURIComponent(name + ' exercice musculation technique')}`;
 function howSheet(ex) {
-  const c = findExercise(ex.id);
+  const c = findExercise(ex.id, P());
   openSheet(esc(ex.name), `<form>
-    ${c?.how ? `<p class="how-txt">${esc(c.how)}</p>` : '<p class="muted">Pas de description pour cet exercice.</p>'}
+    ${c?.how ? `<p class="how-txt">${esc(c.how)}</p>` : `<p class="muted">${c?.mode ? 'Ma variante : pas de consigne enregistrée (🔄 → Modifier pour en ajouter).' : 'Pas de description pour cet exercice.'}</p>`}
     ${c?.req?.length ? `<p class="hint">Matériel : ${c.req.map(r => EQ_LABEL[r] || r).join(', ')}</p>` : ''}
-    <a class="btn" href="${videoUrl(ex.name)}" target="_blank" rel="noopener">▶ Voir une vidéo de démonstration</a>
+    ${c?.mode ? '' : `<a class="btn" href="${videoUrl(ex.name)}" target="_blank" rel="noopener">▶ Voir une vidéo de démonstration</a>`}
     ${ex.swappable ? '<button class="btn" type="button" data-how-swap>🔄 Choisir un autre exercice</button>' : ''}
   </form>`, null);
   $('#sheet [data-how-swap]')?.addEventListener('click', () => swapSheet(S.current.exercises.indexOf(ex)));
 }
 function swapSheet(idx) {
   const s = S.current, ex = s.exercises[idx];
+  s._profile = P();
   const list = swapChoices(s, idx).sort((a, b) => (b.ok - a.ok));
+  delete s._profile;
   const row = (o, k) => `<div class="swap-row ${o.ok ? '' : 'off'} ${o.current ? 'cur' : ''}">
-      <div class="body"><div class="title">${esc(o.name)}${o.current ? ' <span class="pill ok">actuel</span>' : ''}${o.hurt ? ' <span class="pill soon">zone sensible</span>' : ''}</div>
-        <div class="sub">${o.ok ? (o.req.length ? o.req.map(r => EQ_LABEL[r] || r).join(' · ') : 'Poids du corps') : `Manque : ${o.missing.map(r => EQ_LABEL[r] || r).join(', ')}`}</div>
-        <details><summary>Comment faire ?</summary><p>${esc(o.how || '')}</p><a href="${videoUrl(o.name)}" target="_blank" rel="noopener">▶ Vidéo</a></details></div>
+      <div class="body"><div class="title">${o.custom ? '⭐ ' : ''}${esc(o.name)}${o.current ? ' <span class="pill ok">actuel</span>' : ''}${o.def ? ' <span class="pill ok">par défaut</span>' : ''}${o.hurt ? ' <span class="pill soon">zone sensible</span>' : ''}</div>
+        <div class="sub">${o.custom ? `Ma variante · ${o.sets} × ${o.reps} ${o.mode === 'time' ? 's' : 'reps'}${o.mode === 'load' && o.w ? ` · ${kg(o.w)} kg` : o.mode === 'bw' ? ' · poids du corps' : ''}` : o.ok ? (o.req.length ? o.req.map(r => EQ_LABEL[r] || r).join(' · ') : 'Poids du corps') : `Manque : ${o.missing.map(r => EQ_LABEL[r] || r).join(', ')}`}</div>
+        ${o.custom ? `<div class="cv-act"><button type="button" class="linkbtn" data-cv-edit="${o.id}">Modifier</button> · <button type="button" class="linkbtn danger" data-cv-del="${o.id}">Supprimer</button></div>`
+          : `<details><summary>Comment faire ?</summary><p>${esc(o.how || '')}</p><a href="${videoUrl(o.name)}" target="_blank" rel="noopener">▶ Vidéo</a></details>`}</div>
       ${o.ok && !o.current ? `<button type="button" class="mini" data-pick="${k}">Choisir</button>` : ''}</div>`;
   openSheet('Remplacer l’exercice', `<form>
     <p class="muted">${esc(ex.slotName || (ex.lift ? LIFT_NAMES[ex.lift] : ''))} · les options grisées demandent du matériel que vous n’avez pas coché.</p>
-    <div class="card">${list.map(row).join('')}</div></form>`, null);
+    <button type="button" class="btn primary" data-cv-new>➕ Créer ma variante</button>
+    <div class="card" style="margin-top:12px">${list.map(row).join('')}</div></form>`, null);
   $('#sheet').querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => {
     const o = list[+b.dataset.pick];
     swapTo(P(), s, idx, o.id); save(); closeSheet(); viewSessionKeep(); toast(`Remplacé par : ${o.name}`);
   }));
+  $('#sheet [data-cv-new]').addEventListener('click', () => variantSheet(idx));
+  $('#sheet').querySelectorAll('[data-cv-edit]').forEach(b => b.addEventListener('click', () => variantSheet(idx, b.dataset.cvEdit)));
+  $('#sheet').querySelectorAll('[data-cv-del]').forEach(b => b.addEventListener('click', () => {
+    if (!confirm('Supprimer cette variante ?')) return;
+    P().custom = (P().custom || []).filter(c => c.id !== b.dataset.cvDel); save(); swapSheet(idx);
+  }));
+}
+
+// Créer ou modifier une variante personnelle (nom, charge ou temps d'effort, séries, récupération)
+function variantSheet(idx, editId) {
+  const s = S.current, ex = s.exercises[idx];
+  const key = slotKey(s, ex);
+  const cv = editId ? (P().custom || []).find(c => c.id === editId) : null;
+  const curW = ex.sets.find(x => !x.warmup)?.w;
+  const d = cv || { name: '', mode: isLoaded(ex.type) ? 'load' : ex.type === 'sec' ? 'time' : 'bw', w: curW || '', reps: ex.sets.find(x => !x.warmup)?.reps || 10,
+    sets: ex.sets.filter(x => !x.warmup).length || 3, rest: ex.rest || 90, how: '', def: false };
+  openSheet(cv ? 'Modifier ma variante' : 'Créer ma variante', `<form>
+    <p class="muted">Emplacement : ${esc(ex.slotName || (ex.lift ? LIFT_NAMES[ex.lift] : ex.name))}</p>
+    <label>Nom de l’exercice</label><input name="name" value="${esc(d.name)}" placeholder="ex. Développé incliné banc surélevé sur matelas" required>
+    <label>Type d’effort</label>
+    <div class="seg three">
+      <label><input type="radio" name="mode" value="load" ${d.mode === 'load' ? 'checked' : ''}><span>Avec charge</span></label>
+      <label><input type="radio" name="mode" value="bw" ${d.mode === 'bw' ? 'checked' : ''}><span>Poids du corps</span></label>
+      <label><input type="radio" name="mode" value="time" ${d.mode === 'time' ? 'checked' : ''}><span>Temps d’effort</span></label>
+    </div>
+    <div class="grid2">
+      <div class="f-w"><label>Charge (kg)</label><input name="w" inputmode="decimal" value="${d.w ? kg(d.w) : ''}" placeholder="ex. 20"></div>
+      <div><label class="f-reps">Répétitions</label><input name="reps" inputmode="numeric" value="${d.reps}"></div>
+    </div>
+    <div class="grid2">
+      <div><label>Séries</label><input name="sets" inputmode="numeric" value="${d.sets}"></div>
+      <div><label>Récupération (secondes)</label><input name="rest" inputmode="numeric" value="${d.rest}"></div>
+    </div>
+    <label>Consignes (facultatif)</label><textarea name="how" rows="2" placeholder="Réglages, position, astuces…">${esc(d.how || '')}</textarea>
+    <label class="check inline"><input type="checkbox" name="def" ${d.def ? 'checked' : ''}><span>La proposer par défaut aux prochaines séances</span></label>
+    <button class="btn primary" type="submit">${cv ? 'Enregistrer' : 'Créer et utiliser'}</button></form>`, f => {
+    const name = f.name.value.trim(); if (!name) { toast('Donnez un nom à l’exercice'); return false; }
+    const mode = f.mode.value;
+    const reps = Math.max(1, Math.round(num(f.reps.value) || 0)); const sets = Math.max(1, Math.round(num(f.sets.value) || 0));
+    if (!reps || !sets) { toast(mode === 'time' ? 'Indiquez la durée et les séries' : 'Indiquez les répétitions et les séries'); return false; }
+    const w = mode === 'load' ? num(f.w.value) : null;
+    if (mode === 'load' && !w) { toast('Indiquez la charge en kg'); return false; }
+    const v = { id: cv?.id || 'cv_' + uid(), name, mode, w, reps, sets, rest: Math.max(0, Math.round(num(f.rest.value) || 0)), how: f.how.value.trim(), key, def: f.def.checked };
+    const list = (P().custom || []).filter(c => c.id !== v.id);
+    if (v.def) list.forEach(c => { if (c.key === key) c.def = false; });
+    P().custom = [...list, v];
+    if (cv) delete P().acc[v.id];
+    s.exercises[idx] = customBlock(P(), v, s.form, ex);
+    save(); closeSheet(); viewSessionKeep(); toast(`Variante « ${name} » ${cv ? 'modifiée' : 'créée'}`);
+  }, cv ? 'OK' : 'Créer');
+  const f = $('#sheet form');
+  const sync = () => { const m = f.mode.value; f.querySelector('.f-w').style.visibility = m === 'load' ? 'visible' : 'hidden'; f.querySelector('.f-reps').textContent = m === 'time' ? 'Durée (secondes)' : 'Répétitions'; };
+  f.addEventListener('change', sync); sync();
 }
 function viewSessionKeep() { const y = window.scrollY; viewSession(); window.scrollTo(0, y); }
 
