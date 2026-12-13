@@ -166,7 +166,7 @@ export function storeSante(S, data) {
   for (const k of ['poids', 'sommeil', 'fc', 'vfc']) {
     if (data[k] == null) continue;
     s[k] = (s[k] || []).filter(x => x.d !== d);
-    s[k].push({ d, v: Math.round(data[k] * 10) / 10 });
+    s[k].push({ d, v: Math.round(data[k] * (k === 'sommeil' ? 100 : 10)) / (k === 'sommeil' ? 100 : 10) });
     s[k].sort((a, b) => a.d.localeCompare(b.d));
     s[k] = s[k].slice(-120);
   }
