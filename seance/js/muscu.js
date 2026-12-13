@@ -96,16 +96,19 @@ const ACC_BY_DURATION = { 45: 2, 60: 3, 75: 4, 90: 5 };
 
 export function generateMuscu(profile, { rot, eq, form, pains, duration }) {
   const r = ROTATION[rot];
-  const exercises = [mainBlock(profile, r.main, 'main', eq, form, pains)];
-  if (r.second && duration >= 60) exercises.push(mainBlock(profile, r.second, 'second', eq, form, pains));
+  const defFor = key => (profile.custom || []).find(c => c.key === key && c.def);
+  const mainOrCustom = (lift, role) => { const c = defFor(`main:${lift}`); return c ? customBlock(profile, c, form, { role, lift }) : mainBlock(profile, lift, role, eq, form, pains); };
+  const exercises = [mainOrCustom(r.main, 'main')];
+  if (r.second && duration >= 60) exercises.push(mainOrCustom(r.second, 'second'));
   let nAcc = (ACC_BY_DURATION[duration] ?? 3) - form.accDrop;
   if (!r.second && duration >= 60) nAcc += 1; // Pull et Legs : un accessoire de plus à la place du secondaire
   nAcc = Math.max(1, Math.min(nAcc, SLOTS[r.day].length));
   let added = 0;
   for (let i = 0; i < SLOTS[r.day].length && added < nAcc; i++) {
+    const c = defFor(`${r.day}:${i}`);
     const opts = slotOptions(r.day, i, eq, pains);
-    if (!opts.length) continue;
-    const ex = accessoryBlock(profile, opts[0], form);
+    if (!opts.length && !c) continue;
+    const ex = c ? customBlock(profile, c, form, { slot: i, slotName: SLOTS[r.day][i].slot }) : accessoryBlock(profile, opts[0], form);
     ex.slot = i; ex.slotName = SLOTS[r.day][i].slot;
     exercises.push(ex); added++;
   }
@@ -115,11 +118,33 @@ export function generateMuscu(profile, { rot, eq, form, pains, duration }) {
   };
 }
 
+// ---------- Variantes personnelles ----------
+// profile.custom = [{ id, name, mode: 'load'|'bw'|'time', w, reps, sets, rest, how, key, def }]
+// key : emplacement concerné (« main:bench », « push:2 »…), def : proposée par défaut à cet emplacement
+export const slotKey = (session, ex) => (ex.role === 'main' || ex.role === 'second') && ex.lift ? `main:${ex.lift}` : `${session.day}:${ex.slot}`;
+const MODE_TYPE = { load: 'machine', bw: 'bw', time: 'sec' };
+export function customBlock(profile, cv, form, base = {}) {
+  const mem = profile.acc[cv.id];
+  const type = MODE_TYPE[cv.mode] || 'bw';
+  let w = cv.mode === 'load' ? (mem?.w ?? cv.w ?? 0) : null;
+  if (w != null && form.load < 1) w = Math.round(w * form.load * 2) / 2;
+  const reps = mem?.reps ?? cv.reps;
+  const sets = Math.max(1, cv.sets + (form.setDelta || 0));
+  const unit = cv.mode === 'time' ? 's' : 'reps';
+  return {
+    id: cv.id, custom: true, role: base.role || 'acc', lift: base.lift, slot: base.slot, slotName: base.slotName,
+    name: cv.name, type, rest: cv.rest, range: [cv.reps, cv.reps + (cv.mode === 'time' ? 15 : 4)], swappable: true,
+    info: `Ma variante · ${cv.sets} × ${cv.reps} ${unit}${w ? ` à ${w} kg` : ''}`,
+    sets: Array.from({ length: sets }, () => ({ reps, w, rest: cv.rest })),
+  };
+}
+const customFor = (profile, key) => (profile.custom || []).filter(c => c.key === key);
+
 // Catalogue complet indexé par identifiant (pour l'explication ❓ et les remplacements)
 const ALL = new Map();
 for (const m of Object.values(MAIN)) for (const v of m.variants) ALL.set(v.id, v);
 for (const day of Object.values(SLOTS)) for (const sl of day) for (const o of sl.opts) if (!ALL.has(o.id)) ALL.set(o.id, o);
-export const findExercise = id => ALL.get(id) || null;
+export const findExercise = (id, profile) => ALL.get(id) || (profile?.custom || []).find(c => c.id === id) || null;
 
 // Toutes les options d'un exercice de la séance, avec leur disponibilité selon le matériel
 export function swapChoices(session, idx) {
@@ -127,11 +152,14 @@ export function swapChoices(session, idx) {
   const list = (ex.role === 'main' || ex.role === 'second') && ex.lift
     ? MAIN[ex.lift].variants
     : ex.slot != null && session.day ? SLOTS[session.day][ex.slot].opts : [];
-  return list.map(o => ({ ...o, ok: hasAll(o.req, session.eq), hurt: painful(o, session.pains || []), current: o.id === ex.id,
-    missing: o.req.filter(r => !session.eq.includes(r)) }));
+  const mine = customFor(session._profile || {}, slotKey(session, ex)).map(c => ({ ...c, req: [], custom: true, ok: true, hurt: false, current: c.id === ex.id, missing: [] }));
+  return [...mine, ...list.map(o => ({ ...o, ok: hasAll(o.req, session.eq), hurt: painful(o, session.pains || []), current: o.id === ex.id,
+    missing: o.req.filter(r => !session.eq.includes(r)) }))];
 }
 export function swapTo(profile, session, idx, optId) {
   const ex = session.exercises[idx];
+  const cv = (profile.custom || []).find(c => c.id === optId);
+  if (cv) { session.exercises[idx] = customBlock(profile, cv, session.form, ex); return true; }
   if ((ex.role === 'main' || ex.role === 'second') && ex.lift) {
     const v = MAIN[ex.lift].variants.find(x => x.id === optId); if (!v) return false;
     session.exercises[idx] = mainBlock(profile, ex.lift, ex.role, session.eq, session.form, session.pains || [], v);
