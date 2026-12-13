@@ -261,7 +261,12 @@ function viewRunForm() {
 function viewSession() {
   const s = S.current;
   header(esc(s.title.replace(/^\S+\s/, '')), '#/');
-  const fb = `<div class="form-verdict lvl${s.form.level}"><b>${s.form.emoji} Forme : ${s.form.label}</b> · ${s.form.note}</div>`;
+  const started = s.kind === 'muscu' ? s.exercises.some(e => e.sets.some(x => x.done)) : false;
+  const watch = !s.watchOk && !started && P().watchReminder !== false
+    ? `<div class="watch-banner"><span class="wb-ico">⌚</span><div class="body"><b>Lance l’activité « ${s.kind === 'muscu' ? 'Musculation' : 'Course à pied'} » sur ta montre</b>
+        <div class="sub">Pour que Garmin Connect enregistre la séance (fréquence cardiaque, charge d’entraînement${s.kind === 'muscu' ? ', séries' : ''}). Arrête-la à la fin.</div></div>
+        <button class="mini" data-act="watchok">C’est fait ✓</button></div>` : '';
+  const fb = `${watch}<div class="form-verdict lvl${s.form.level}"><b>${s.form.emoji} Forme : ${s.form.label}</b> · ${s.form.note}</div>`;
   $('#app').innerHTML = s.kind === 'muscu' ? muscuHtml(s, fb) : runHtml(s, fb);
 }
 
@@ -407,6 +412,7 @@ $('#app').addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   Timer.unlockAudio();
   const s = S.current, a = b.dataset.act;
+  if (a === 'watchok') { s.watchOk = true; save(); viewSessionKeep(); return; }
   if (a === 'nohint') { localStorage.setItem('seance-nohint', '1'); b.parentElement.remove(); return; }
   if (a === 'wu') { s.wuDone[b.dataset.k] = !s.wuDone[b.dataset.k]; save(); viewSessionKeep(); return; }
   if (a === 'wutimer' || a === 'hold') { Timer.start([{ label: b.dataset.label || 'Gainage', sec: +b.dataset.sec }], { mode: 'hold' }); return; }
@@ -532,6 +538,7 @@ function finish() {
     <div class="seg">${feels.map(([v, l]) => `<label><input type="radio" name="feel" value="${v}" ${v === 2 ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
     ${s.kind === 'run' ? `<div class="grid2"><div><label>Distance réalisée (km)</label><input name="km" inputmode="decimal" placeholder="${s.km ? s.km.toFixed(1).replace('.', ',') : ''}"></div>
       <div><label>Durée réalisée (min)</label><input name="min" inputmode="numeric" placeholder="${Math.round(s.totalSec / 60)}"></div></div>` : ''}
+    ${P().watchReminder !== false ? '<p class="hint">⌚ Pense à arrêter et enregistrer l’activité sur ta montre.</p>' : ''}
     <label>Notes</label><textarea name="notes" placeholder="Sensations, douleurs, matériel…"></textarea>
     <button class="btn primary" type="submit">Enregistrer la séance</button></form>`, f => {
     const feel = +f.feel.value;
@@ -611,6 +618,7 @@ async function pasteSante() {
     <button class="btn primary" type="submit">Importer</button></form>`, f => { if (!importSante(f.t.value)) return false; render(); });
 }
 document.addEventListener('click', e => { if (e.target.closest('[data-sante=paste]')) pasteSante(); });
+document.addEventListener('change', e => { if (e.target.matches('[data-watchrem]')) { P().watchReminder = e.target.checked; save(); toast(e.target.checked ? 'Rappel montre activé' : 'Rappel montre désactivé'); } });
 
 const SHORTCUT_STEPS = `
 <ol class="steps">
@@ -937,6 +945,8 @@ function viewProfile() {
       <h2>Programme</h2>
       <div class="card pad"><p class="hint" style="margin-top:0">Muscu : vagues de 3 semaines sur les mouvements de base (${(WAVES[p.level] || WAVES.inter).map(w => `${w.sets}×${w.reps} à ${Math.round(w.pct * 100)} %`).join(', puis ')}), +2,5 kg (haut du corps) ou +5 kg (bas du corps) à chaque vague réussie. Accessoires en double progression.</p>
       <button class="btn" type="button" data-act2="resetprog">Remettre les vagues et le fractionné au début</button></div>
+      <h2>Montre</h2>
+      <div class="card pad"><label class="check inline" style="margin-top:0"><input type="checkbox" data-watchrem ${P().watchReminder !== false ? 'checked' : ''}><span>Me rappeler de lancer l’activité sur ma montre au début de chaque séance</span></label></div>
       <h2>Apple Santé (Garmin)</h2>
       <div class="card pad"><p class="hint" style="margin-top:0">Votre montre Garmin envoie sommeil, poids et fréquence cardiaque dans Apple Santé. Un Raccourci iPhone les copie, puis vous les importez ici d’un appui : le sommeil pré-règle la forme du jour et le poids met à jour votre profil. Rien ne passe par internet.</p>
         <button class="btn primary" type="button" data-sante="paste">📥 Importer depuis Apple Santé</button>

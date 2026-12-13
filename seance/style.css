@@ -454,3 +454,8 @@ a.btn { text-decoration: none; }
 .linkbtn { background: none; border: 0; padding: 0; font: inherit; font-size: 14px; color: var(--accent); cursor: pointer; }
 .linkbtn.danger { color: var(--danger); }
 .cv-act { margin-top: 4px; font-size: 14px; color: var(--muted); }
+/* Rappel montre */
+.watch-banner { display: flex; align-items: center; gap: 10px; background: var(--accent-soft); border-radius: 12px; padding: 12px 14px; margin: 4px 0 10px; }
+.watch-banner .wb-ico { font-size: 26px; }
+.watch-banner .body { flex: 1; font-size: 14px; }
+.watch-banner .sub { font-size: 13px; }
